@@ -1,180 +1,333 @@
-import { Image } from 'expo-image';
-import { SymbolView } from 'expo-symbols';
-import { Platform, Pressable, ScrollView, StyleSheet } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import * as Haptics from 'expo-haptics';
+import { router } from 'expo-router';
+import { useRef, useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type TextInputInstance,
+} from 'react-native';
+import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ExternalLink } from '@/components/external-link';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Collapsible } from '@/components/ui/collapsible';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
+import { EmojiPicker } from '@/components/emoji-picker';
+import { HabitPickRow } from '@/components/habit-pick-row';
+import { IconButton } from '@/components/icon-button';
+import { ScreenBackground } from '@/components/screen-background';
+import { HABIT_CATALOG } from '@/lib/habit-catalog';
+import { splitName, startsWithEmoji, withIcon } from '@/lib/habits';
+import { RADIUS, softShadow, useAppColors } from '@/lib/theme';
+import { useHabits } from '@/providers/habits-provider';
 
-export default function TabTwoScreen() {
-  const safeAreaInsets = useSafeAreaInsets();
-  const insets = {
-    ...safeAreaInsets,
-    bottom: safeAreaInsets.bottom + BottomTabInset + Spacing.three,
-  };
-  const theme = useTheme();
+const ALL_SUGGESTIONS = [...new Set(HABIT_CATALOG.flatMap((cat) => cat.habits))];
 
-  const contentPlatformStyle = Platform.select({
-    android: {
-      paddingTop: insets.top,
-      paddingLeft: insets.left,
-      paddingRight: insets.right,
-      paddingBottom: insets.bottom,
-    },
-    web: {
-      paddingTop: Spacing.six,
-      paddingBottom: Spacing.four,
-    },
-  });
+export default function ExploreScreen() {
+  const c = useAppColors();
+  const insets = useSafeAreaInsets();
+  const inputRef = useRef<TextInputInstance>(null);
+  const { habits, addHabits } = useHabits();
+  const [category, setCategory] = useState(HABIT_CATALOG[0].key);
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [custom, setCustom] = useState<string[]>([]);
+  /** Custom habit waiting for an icon; `replace` is set when changing an existing one. */
+  const [iconFor, setIconFor] = useState<{ base: string; replace?: string } | null>(null);
+
+  const existing = new Set(habits.map((h) => h.name.toLowerCase()));
+  const q = query.trim().toLowerCase();
+  const active = HABIT_CATALOG.find((cat) => cat.key === category) ?? HABIT_CATALOG[0];
+  const list = q
+    ? ALL_SUGGESTIONS.filter((n) => splitName(n).label.toLowerCase().includes(q))
+    : active.habits;
+  const exactMatch = [...ALL_SUGGESTIONS, ...custom].some(
+    (n) => n.toLowerCase() === q || splitName(n).label.toLowerCase() === q,
+  );
+
+  function toggle(name: string) {
+    Haptics.selectionAsync();
+    setSelected((s) => (s.includes(name) ? s.filter((n) => n !== name) : [...s, name]));
+  }
+
+  function addCustom(name: string) {
+    if (!custom.some((n) => n.toLowerCase() === name.toLowerCase())) setCustom((cs) => [name, ...cs]);
+    setSelected((s) => (s.includes(name) ? s : [...s, name]));
+  }
+
+  function createCustom() {
+    const name = query.trim();
+    if (!name) return;
+    Haptics.selectionAsync();
+    setQuery('');
+    // Already typed with an emoji in front? Use it as-is; otherwise pick an icon first.
+    if (splitName(name).icon) addCustom(name);
+    else setIconFor({ base: name });
+  }
+
+  function applyIcon(emoji: string | null) {
+    if (!iconFor) return;
+    const final = withIcon(iconFor.base, emoji);
+    const old = iconFor.replace;
+    if (old) {
+      setCustom((cs) => cs.map((n) => (n === old ? final : n)));
+      setSelected((s) => s.map((n) => (n === old ? final : n)));
+    } else {
+      addCustom(final);
+    }
+    setIconFor(null);
+  }
+
+  function addSelected() {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    addHabits(selected);
+    router.back();
+  }
+
+  const row = (name: string) => (
+    <HabitPickRow
+      key={name}
+      name={name}
+      added={existing.has(name.toLowerCase())}
+      on={selected.includes(name)}
+      onPress={() => toggle(name)}
+      colors={c}
+    />
+  );
 
   return (
-    <ScrollView
-      style={[styles.scrollView, { backgroundColor: theme.background }]}
-      contentInset={insets}
-      contentContainerStyle={[styles.contentContainer, contentPlatformStyle]}>
-      <ThemedView style={styles.container}>
-        <ThemedView style={styles.titleContainer}>
-          <ThemedText type="subtitle">Explore</ThemedText>
-          <ThemedText style={styles.centerText} themeColor="textSecondary">
-            This starter app includes example{'\n'}code to help you get started.
-          </ThemedText>
+    <View style={{ flex: 1 }}>
+      <ScreenBackground />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        {/* Top bar: back + search */}
+        <View style={[styles.topBar, { paddingTop: insets.top + 10 }]}>
+          <IconButton icon="chevron-back" onPress={() => router.back()} accessibilityLabel="Back" />
+          <View style={[styles.search, { backgroundColor: c.card, borderColor: c.border }]}>
+            <Ionicons name="search" size={18} color={c.textMuted} />
+            <TextInput
+              ref={inputRef}
+              value={query}
+              onChangeText={setQuery}
+              onSubmitEditing={() => (q && !exactMatch ? createCustom() : undefined)}
+              placeholder="Search or name your own…"
+              placeholderTextColor={c.textMuted}
+              returnKeyType={q && !exactMatch ? 'done' : 'search'}
+              maxLength={60}
+              style={[styles.searchInput, { color: c.text }]}
+            />
+            {query.length > 0 && (
+              <Pressable onPress={() => setQuery('')} hitSlop={10} accessibilityLabel="Clear search">
+                <Ionicons name="close-circle" size={18} color={c.textMuted} />
+              </Pressable>
+            )}
+          </View>
+        </View>
 
-          <ExternalLink href="https://docs.expo.dev" asChild>
-            <Pressable style={({ pressed }) => pressed && styles.pressed}>
-              <ThemedView type="backgroundElement" style={styles.linkButton}>
-                <ThemedText type="link">Expo documentation</ThemedText>
-                <SymbolView
-                  tintColor={theme.text}
-                  name={{ ios: 'arrow.up.right.square', android: 'link', web: 'link' }}
-                  size={12}
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 110 }]}>
+          <View>
+            <Text style={[styles.title, { color: c.text }]}>Explore</Text>
+            <Text style={[styles.subtitle, { color: c.textMuted }]}>
+              Pick habits to add, or create your own.
+            </Text>
+          </View>
+
+          {!q && (
+            <View style={styles.grid}>
+              {HABIT_CATALOG.map((cat) => {
+                const on = cat.key === category;
+                const picked = cat.habits.filter((n) => selected.includes(n)).length;
+                return (
+                  <Pressable
+                    key={cat.key}
+                    onPress={() => {
+                      Haptics.selectionAsync();
+                      setCategory(cat.key);
+                    }}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: on }}
+                    style={({ pressed }) => [
+                      styles.catCard,
+                      { backgroundColor: on ? c.accentStrong : c.card, opacity: pressed ? 0.8 : 1 },
+                      softShadow(c),
+                    ]}>
+                    <View
+                      style={[
+                        styles.catIcon,
+                        { backgroundColor: on ? 'rgba(247,244,238,0.18)' : c.accentSoft },
+                      ]}>
+                      <Ionicons name={cat.icon} size={22} color={on ? '#F7F4EE' : c.accent} />
+                    </View>
+                    <Text style={[styles.catTitle, { color: on ? '#F7F4EE' : c.text }]}>{cat.title}</Text>
+                    <Text style={[styles.catMeta, { color: on ? 'rgba(247,244,238,0.75)' : c.textMuted }]}>
+                      {picked > 0 ? `${picked} selected` : `${cat.habits.length} habits`}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+
+          {custom.length > 0 && !q && (
+            <View style={styles.section}>
+              <Text style={[styles.sectionTitle, { color: c.text }]}>Your own</Text>
+              {custom.map((name) => (
+                <HabitPickRow
+                  key={name}
+                  name={name}
+                  added={existing.has(name.toLowerCase())}
+                  on={selected.includes(name)}
+                  onPress={() => toggle(name)}
+                  onIconPress={() => setIconFor({ base: name, replace: name })}
+                  colors={c}
                 />
-              </ThemedView>
+              ))}
+              <Text style={[styles.rowMeta, { color: c.textMuted }]}>Tap an icon to change it.</Text>
+            </View>
+          )}
+
+          <View style={styles.section}>
+            <Text style={[styles.sectionTitle, { color: c.text }]}>
+              {q ? `Results for “${query.trim()}”` : active.title}
+            </Text>
+
+            {q && !exactMatch && (
+              <Animated.View entering={FadeIn.duration(200)}>
+                <Pressable
+                  onPress={createCustom}
+                  style={({ pressed }) => [
+                    styles.createRow,
+                    { borderColor: c.accent, backgroundColor: c.accentSoft, opacity: pressed ? 0.7 : 1 },
+                  ]}>
+                  <View style={[styles.rowIcon, { backgroundColor: c.card }]}>
+                    <Ionicons name="add" size={22} color={c.accent} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.rowName, { color: c.text }]} numberOfLines={1}>
+                      Create “{query.trim()}”
+                    </Text>
+                    <Text style={[styles.rowMeta, { color: c.textMuted }]}>
+                      {startsWithEmoji(query.trim()) ? 'Add with this icon' : 'Next, choose an icon'}
+                    </Text>
+                  </View>
+                </Pressable>
+              </Animated.View>
+            )}
+
+            {list.map(row)}
+            {q && list.length === 0 && exactMatch && (
+              <Text style={[styles.rowMeta, { color: c.textMuted }]}>Already in your list above.</Text>
+            )}
+          </View>
+        </ScrollView>
+
+        {/* Bottom action */}
+        <View style={[styles.bottom, { paddingBottom: insets.bottom + 14 }]} pointerEvents="box-none">
+          {selected.length > 0 ? (
+            <Animated.View entering={FadeInDown.duration(200)}>
+              <Pressable
+                onPress={addSelected}
+                style={({ pressed }) => [
+                  styles.primary,
+                  { backgroundColor: c.ink, opacity: pressed ? 0.85 : 1 },
+                ]}>
+                <Ionicons name="checkmark-circle" size={20} color="#F7F4EE" />
+                <Text style={styles.primaryText}>
+                  Add {selected.length} habit{selected.length === 1 ? '' : 's'}
+                </Text>
+              </Pressable>
+            </Animated.View>
+          ) : (
+            <Pressable
+              onPress={() => inputRef.current?.focus()}
+              style={({ pressed }) => [
+                styles.primary,
+                { backgroundColor: c.accentStrong, opacity: pressed ? 0.85 : 1 },
+              ]}>
+              <Ionicons name="create-outline" size={20} color="#F7F4EE" />
+              <Text style={styles.primaryText}>Create your own</Text>
             </Pressable>
-          </ExternalLink>
-        </ThemedView>
+          )}
+        </View>
+      </KeyboardAvoidingView>
 
-        <ThemedView style={styles.sectionsWrapper}>
-          <Collapsible title="File-based routing">
-            <ThemedText type="small">
-              This app has two screens: <ThemedText type="code">src/app/index.tsx</ThemedText> and{' '}
-              <ThemedText type="code">src/app/explore.tsx</ThemedText>
-            </ThemedText>
-            <ThemedText type="small">
-              The layout file in <ThemedText type="code">src/app/_layout.tsx</ThemedText> sets up
-              the tab navigator.
-            </ThemedText>
-            <ExternalLink href="https://docs.expo.dev/router/introduction">
-              <ThemedText type="linkPrimary">Learn more</ThemedText>
-            </ExternalLink>
-          </Collapsible>
-
-          <Collapsible title="Android, iOS, and web support">
-            <ThemedView type="backgroundElement" style={styles.collapsibleContent}>
-              <ThemedText type="small">
-                You can open this project on Android, iOS, and the web. To open the web version,
-                press <ThemedText type="smallBold">w</ThemedText> in the terminal running this
-                project.
-              </ThemedText>
-              <Image
-                source={require('@/assets/images/tutorial-web.png')}
-                style={styles.imageTutorial}
-              />
-            </ThemedView>
-          </Collapsible>
-
-          <Collapsible title="Images">
-            <ThemedText type="small">
-              For static images, you can use the <ThemedText type="code">@2x</ThemedText> and{' '}
-              <ThemedText type="code">@3x</ThemedText> suffixes to provide files for different
-              screen densities.
-            </ThemedText>
-            <Image source={require('@/assets/images/react-logo.png')} style={styles.imageReact} />
-            <ExternalLink href="https://reactnative.dev/docs/images">
-              <ThemedText type="linkPrimary">Learn more</ThemedText>
-            </ExternalLink>
-          </Collapsible>
-
-          <Collapsible title="Light and dark mode components">
-            <ThemedText type="small">
-              This template has light and dark mode support. The{' '}
-              <ThemedText type="code">useColorScheme()</ThemedText> hook lets you inspect what the
-              user&apos;s current color scheme is, and so you can adjust UI colors accordingly.
-            </ThemedText>
-            <ExternalLink href="https://docs.expo.dev/develop/user-interface/color-themes/">
-              <ThemedText type="linkPrimary">Learn more</ThemedText>
-            </ExternalLink>
-          </Collapsible>
-
-          <Collapsible title="Animations">
-            <ThemedText type="small">
-              This template includes an example of an animated component. The{' '}
-              <ThemedText type="code">src/components/ui/collapsible.tsx</ThemedText> component uses
-              the powerful <ThemedText type="code">react-native-reanimated</ThemedText> library to
-              animate opening this hint.
-            </ThemedText>
-          </Collapsible>
-        </ThemedView>
-        {Platform.OS === 'web' && <WebBadge />}
-      </ThemedView>
-    </ScrollView>
+      <EmojiPicker
+        visible={iconFor !== null}
+        subject={iconFor ? splitName(iconFor.base).label : ''}
+        current={iconFor ? splitName(iconFor.base).icon : null}
+        noneLabel={iconFor?.replace ? 'Remove icon' : 'Skip, no icon'}
+        onPick={applyIcon}
+        onClose={() => {
+          // Cancelling a new habit puts its name back in the search box.
+          if (iconFor && !iconFor.replace) setQuery(iconFor.base);
+          setIconFor(null);
+        }}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  scrollView: {
+  topBar: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 20, paddingBottom: 8 },
+  search: {
     flex: 1,
-  },
-  contentContainer: {
+    height: 46,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
-    justifyContent: 'center',
-  },
-  container: {
-    maxWidth: MaxContentWidth,
-    flexGrow: 1,
-  },
-  titleContainer: {
-    gap: Spacing.three,
     alignItems: 'center',
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.six,
+    gap: 8,
+    paddingHorizontal: 16,
   },
-  centerText: {
-    textAlign: 'center',
+  searchInput: { flex: 1, fontSize: 15, paddingVertical: 0 },
+  content: { paddingHorizontal: 20, paddingTop: 12, gap: 22 },
+  title: { fontSize: 32, fontWeight: '900', letterSpacing: -1 },
+  subtitle: { fontSize: 15, fontWeight: '500', marginTop: 4 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  catCard: { width: '47.5%', flexGrow: 1, borderRadius: RADIUS.tile, padding: 16, gap: 4, minHeight: 124 },
+  catIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 'auto',
   },
-  pressed: {
-    opacity: 0.7,
-  },
-  linkButton: {
+  catTitle: { fontSize: 16, fontWeight: '800', marginTop: 12 },
+  catMeta: { fontSize: 12, fontWeight: '500' },
+  section: { gap: 10 },
+  sectionTitle: { fontSize: 22, fontWeight: '800', letterSpacing: -0.5, marginBottom: 2 },
+  createRow: {
     flexDirection: 'row',
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.two,
-    borderRadius: Spacing.five,
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: RADIUS.row,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+  },
+  rowIcon: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  rowName: { fontSize: 16, fontWeight: '700' },
+  rowMeta: { fontSize: 13, fontWeight: '500' },
+  bottom: { position: 'absolute', left: 20, right: 20, bottom: 0 },
+  primary: {
+    height: 58,
+    borderRadius: 999,
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
     justifyContent: 'center',
-    gap: Spacing.one,
-    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.15,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 6,
   },
-  sectionsWrapper: {
-    gap: Spacing.five,
-    paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.three,
-  },
-  collapsibleContent: {
-    alignItems: 'center',
-  },
-  imageTutorial: {
-    width: '100%',
-    aspectRatio: 296 / 171,
-    borderRadius: Spacing.three,
-    marginTop: Spacing.two,
-  },
-  imageReact: {
-    width: 100,
-    height: 100,
-    alignSelf: 'center',
-  },
+  primaryText: { color: '#F7F4EE', fontSize: 17, fontWeight: '800' },
 });
